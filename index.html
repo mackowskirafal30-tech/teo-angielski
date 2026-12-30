@@ -71,11 +71,17 @@
       padding: 12px;
       min-height: 78px;
       display: flex;
+      flex-direction: column;
       align-items: center;
       justify-content: center;
+      gap: 8px;
       font-size: 10px;
       line-height: 1.7;
       margin-bottom: 16px;
+    }
+    .hint-pl {
+      color: #7dd3fc;
+      font-size: 9px;
     }
     .mc-btn {
       width: 100%;
@@ -87,6 +93,10 @@
       background: #55aa33;
       border: 4px solid #000;
       cursor: pointer;
+    }
+    .mc-btn:disabled, .small-btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
     }
     .mc-btn.listening { background: #cc3333; }
     .mc-btn.talking { background: #3377cc; }
@@ -135,7 +145,7 @@
     <button id="talkBtn" class="mc-btn" onclick="toggleConversation()">🎙️ MÓW</button>
     <div class="text-fallback">
       <input id="textInput" class="text-input" type="text" placeholder="Type in English for Teo..." onkeydown="if(event.key==='Enter') sendTypedText()">
-      <button class="small-btn" onclick="sendTypedText()">WYŚLIJ</button>
+      <button id="sendBtn" class="small-btn" onclick="sendTypedText()">WYŚLIJ</button>
     </div>
     <div class="test-controls">
       <button class="small-btn" onclick="setState('idle')">IDLE</button>
@@ -150,6 +160,7 @@
     const statusBadge = document.getElementById('statusBadge');
     const dialogBox = document.getElementById('dialogBox');
     const talkBtn = document.getElementById('talkBtn');
+    const sendBtn = document.getElementById('sendBtn');
     const textInput = document.getElementById('textInput');
     const media = {
       idle: document.getElementById('img-idle'),
@@ -158,6 +169,25 @@
     };
 
     let chatHistory = [];
+    let isListening = false;
+    let isSending = false;
+    let hasSentTurn = false;
+    let activeController = null;
+    let recognition = null;
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function setControlsDisabled(disabled) {
+      talkBtn.disabled = disabled;
+      sendBtn.disabled = disabled;
+      textInput.disabled = disabled;
+    }
 
     function setState(state) {
       if (!media[state]) return;
@@ -179,31 +209,69 @@
       }
     }
 
-    let isListening = false;
-    let recognition;
+    function splitSteveReply(raw) {
+      const clean = String(raw || '').replace(/[*_`]/g, '').trim();
+      const enMatch = clean.match(/EN:\s*(.+?)(?=\nPL:|$)/is);
+      const plMatch = clean.match(/PL:\s*(.+)/is);
+
+      let en = (enMatch ? enMatch[1] : clean).trim();
+      let pl = (plMatch ? plMatch[1] : '').trim();
+
+      // Jeśli model napisał coś w nawiasie na końcu i nie dał PL:, wyciągnij to jako podpowiedź
+      if (!pl) {
+        const parenMatch = en.match(/\(([^()]{2,80})\)\s*$/);
+        if (parenMatch) {
+          pl = parenMatch[1].trim();
+          en = en.replace(parenMatch[0], '').trim();
+        }
+      }
+
+      return { en, pl };
+    }
+
+    function renderReply(raw) {
+      const { en, pl } = splitSteveReply(raw);
+      dialogBox.innerHTML = pl
+        ? `<div>${escapeHtml(en)}</div><div class="hint-pl">🇵🇱 ${escapeHtml(pl)}</div>`
+        : `<div>${escapeHtml(en)}</div>`;
+    }
+
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
     if (SpeechRecognition) {
       recognition = new SpeechRecognition();
       recognition.lang = 'en-US';
+      recognition.continuous = false;
       recognition.interimResults = false;
       recognition.maxAlternatives = 1;
 
       recognition.onstart = () => {
         window.speechSynthesis.cancel();
+        hasSentTurn = false;
         isListening = true;
         setState('listening');
       };
 
       recognition.onresult = (e) => {
-        const text = e.results[0][0].transcript;
-        dialogBox.textContent = `Teo: "${text}"`;
-        askSteveAi(text);
+        if (hasSentTurn) return;
+        const idx = e.resultIndex ?? 0;
+        const res = e.results[idx];
+        if (!res || !res.isFinal) return;
+
+        const text = String(res[0]?.transcript || '').trim();
+        hasSentTurn = true;
+        try { recognition.stop(); } catch (_) {}
+
+        if (text) {
+          dialogBox.textContent = `Teo: "${text}"`;
+          askSteveAi(text, 'voice');
+        }
       };
 
       recognition.onerror = (e) => {
         console.error('Speech error:', e.error, e.message || '');
         isListening = false;
+        setControlsDisabled(false);
         setState('idle');
 
         const messages = {
@@ -217,7 +285,7 @@
 
       recognition.onend = () => {
         isListening = false;
-        if (statusBadge.textContent === 'SŁUCHAM CIĘ!') {
+        if (!isSending && statusBadge.textContent === 'SŁUCHAM CIĘ!') {
           setState('idle');
         }
       };
@@ -228,10 +296,13 @@
         alert('Użyj przeglądarki Chrome lub Edge, aby działał mikrofon.');
         return;
       }
+      if (isSending) return;
+
       if (isListening) {
-        recognition.stop();
+        try { recognition.stop(); } catch (_) {}
         setState('idle');
       } else {
+        hasSentTurn = false;
         try {
           recognition.start();
         } catch (err) {
@@ -242,22 +313,37 @@
     }
 
     function sendTypedText() {
+      if (isSending) return;
       const text = textInput.value.trim();
       if (!text) return;
       textInput.value = '';
       dialogBox.textContent = `Teo: "${text}"`;
-      askSteveAi(text);
+      askSteveAi(text, 'text');
     }
 
-    async function askSteveAi(userText) {
+    async function askSteveAi(userText, source = 'text') {
+      const cleanText = String(userText || '').trim();
+      if (!cleanText || isSending) return;
+
+      isSending = true;
+      if (source === 'voice') hasSentTurn = true;
+
+      setControlsDisabled(true);
       setState('idle');
       statusBadge.textContent = 'MYŚLĘ...';
+
+      if (activeController) activeController.abort();
+      activeController = new AbortController();
 
       try {
         const res = await fetch(WORKER_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: userText, history: chatHistory.slice(-6) })
+          signal: activeController.signal,
+          body: JSON.stringify({
+            message: cleanText,
+            history: chatHistory.slice(-4)
+          })
         });
 
         if (!res.ok) {
@@ -265,25 +351,54 @@
         }
 
         const data = await res.json();
-        const reply = data.reply || 'Awesome! What is your favorite block?';
+        const reply = data.reply || 'EN: Awesome! What is your favorite block?\nPL: Świetnie! Jaki jest twój ulubiony blok?';
 
-        chatHistory.push({ role: 'user', parts: [{ text: userText }] });
-        chatHistory.push({ role: 'model', parts: [{ text: reply }] });
+        chatHistory.push(
+          { role: 'user', parts: [{ text: cleanText }] },
+          { role: 'model', parts: [{ text: reply }] }
+        );
 
-        dialogBox.textContent = reply;
+        renderReply(reply);
         speakReply(reply);
       } catch (err) {
-        console.error('Steve AI error:', err);
-        dialogBox.textContent = `Connection error (${err.message}). Check Worker & API key!`;
-        setState('idle');
+        if (err.name !== 'AbortError') {
+          console.error('Steve AI error:', err);
+          dialogBox.textContent = `Connection error (${err.message}). Check Worker & API key!`;
+          setState('idle');
+        }
+      } finally {
+        isSending = false;
+        activeController = null;
+        setControlsDisabled(false);
       }
     }
 
-    function speakReply(text) {
+    function pickEnglishVoice() {
+      const voices = window.speechSynthesis?.getVoices?.() || [];
+      const preferred = [
+        'Microsoft David',
+        'Google UK English Male',
+        'Daniel'
+      ];
+      for (const name of preferred) {
+        const found = voices.find(v => v.name.includes(name));
+        if (found) return found;
+      }
+      return voices.find(v => v.lang && v.lang.toLowerCase().startsWith('en')) || null;
+    }
+
+    function speakReply(rawText) {
+      if (!('speechSynthesis' in window)) return;
+      const { en } = splitSteveReply(rawText);
+      if (!en) return;
+
       window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'en-US';
+      const u = new SpeechSynthesisUtterance(en);
+      const voice = pickEnglishVoice();
+      if (voice) u.voice = voice;
+      u.lang = voice?.lang || 'en-US';
       u.rate = 0.88;
+      u.pitch = 0.92;
       u.onstart = () => setState('talking');
       u.onend = () => setState('idle');
       u.onerror = () => setState('idle');
