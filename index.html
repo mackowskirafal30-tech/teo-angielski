@@ -6,7 +6,7 @@
   <title>Minecraft Steve — English Buddy</title>
   <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
   <style>
-    * { box-sizing: border-box; user-select: none; }
+  * { box-sizing: border-box; user-select: none; }
     body {
       margin: 0;
       padding: 20px;
@@ -213,6 +213,10 @@
           body: JSON.stringify({ message: userText, history: chatHistory.slice(-6) })
         });
 
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+
         const data = await res.json();
         const reply = data.reply || 'Awesome! What is your favorite block?';
 
@@ -222,7 +226,8 @@
         dialogBox.textContent = reply;
         speakReply(reply);
       } catch (err) {
-        dialogBox.textContent = 'Connection error. Check WORKER_URL!';
+        console.error('Steve AI error:', err);
+        dialogBox.textContent = `Connection error (${err.message}). Check Worker & API key!`;
         setState('idle');
       }
     }
