@@ -1,1 +1,199 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Minecraft Steve — English Buddy</title>
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    body {
+      margin: 0;
+      padding: 20px;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #1e1e1e;
+      font-family: 'Press Start 2P', monospace;
+      color: #fff;
+    }
+    .game-container {
+      width: 100%;
+      max-width: 480px;
+      background: #8b8b8b;
+      border: 6px solid #000;
+      box-shadow: inset 4px 4px 0 #c6c6c6, inset -4px -4px 0 #555555, 0 12px 24px rgba(0,0,0,0.6);
+      padding: 16px;
+      text-align: center;
+    }
+    .title {
+      font-size: 15px;
+      color: #55ff55;
+      text-shadow: 3px 3px 0 #000;
+      margin-bottom: 14px;
+    }
+    .avatar-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      background: #3b8526;
+      border: 4px solid #000;
+      overflow: hidden;
+      margin-bottom: 16px;
+    }
+    .avatar-media {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: none;
+    }
+    .avatar-media.active { display: block; }
+    .status-badge {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0, 0, 0, 0.78);
+      border: 3px solid #fff;
+      padding: 8px 12px;
+      font-size: 10px;
+      color: #ffff55;
+      z-index: 10;
+      white-space: nowrap;
+    }
+    .dialog-box {
+      background: #000;
+      border: 4px solid #555;
+      padding: 12px;
+      min-height: 70px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      line-height: 1.6;
+      margin-bottom: 16px;
+    }
+    .mc-btn {
+      width: 100%;
+      padding: 16px;
+      font-family: 'Press Start 2P', monospace;
+      font-size: 14px;
+      color: #fff;
+      text-shadow: 2px 2px 0 #000;
+      background: #55aa33;
+      border: 4px solid #000;
+      cursor: pointer;
+    }
+    .mc-btn.listening { background: #cc3333; }
+    .mc-btn.talking { background: #3377cc; }
+    .test-controls {
+      margin-top: 12px;
+      display: flex;
+      gap: 8px;
+    }
+    .small-btn {
+      flex: 1;
+      padding: 8px;
+      font-family: 'Press Start 2P', monospace;
+      font-size: 8px;
+      background: #666;
+      color: #fff;
+      border: 3px solid #000;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="game-container">
+    <div class="title">STEVE ENGLISH BUDDY</div>
+    <div class="avatar-frame">
+      <div class="status-badge" id="statusBadge">CZEKAM...</div>
+      <img id="img-idle" class="avatar-media active" src="idle.gif" alt="Steve czeka">
+      <img id="img-listening" class="avatar-media" src="listening.gif" alt="Steve słucha">
+      <img id="img-talking" class="avatar-media" src="talking.gif" alt="Steve mówi">
+    </div>
+    <div class="dialog-box" id="dialogBox">Click MÓW and say "Hello"!</div>
+    <button id="talkBtn" class="mc-btn" onclick="toggleConversation()">🎙️ MÓW</button>
+    <div class="test-controls">
+      <button class="small-btn" onclick="setState('idle')">IDLE</button>
+      <button class="small-btn" onclick="setState('listening')">SŁUCHA</button>
+      <button class="small-btn" onclick="setState('talking')">MÓWI</button>
+    </div>
+  </div>
 
+  <script>
+    const statusBadge = document.getElementById('statusBadge');
+    const dialogBox = document.getElementById('dialogBox');
+    const talkBtn = document.getElementById('talkBtn');
+    const media = {
+      idle: document.getElementById('img-idle'),
+      listening: document.getElementById('img-listening'),
+      talking: document.getElementById('img-talking')
+    };
+
+    function setState(state) {
+      Object.values(media).forEach(el => el.classList.remove('active'));
+      media[state].classList.add('active');
+      talkBtn.classList.remove('listening', 'talking');
+
+      if (state === 'idle') {
+        statusBadge.textContent = 'CZEKAM...';
+        talkBtn.textContent = '🎙️ MÓW';
+      } else if (state === 'listening') {
+        statusBadge.textContent = 'SŁUCHAM CIĘ!';
+        talkBtn.textContent = '🛑 STOP';
+        talkBtn.classList.add('listening');
+      } else if (state === 'talking') {
+        statusBadge.textContent = 'MÓWIĘ...';
+        talkBtn.textContent = '🔊 SŁUCHAJ';
+        talkBtn.classList.add('talking');
+      }
+    }
+
+    let isListening = false;
+    let recognition;
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    if (SpeechRecognition) {
+      recognition = new SpeechRecognition();
+      recognition.lang = 'en-US';
+      recognition.interimResults = false;
+      recognition.onstart = () => { isListening = true; setState('listening'); };
+      recognition.onresult = (e) => {
+        const text = e.results[0][0].transcript;
+        dialogBox.textContent = `You said: "${text}"`;
+        simulateAiReply(text);
+      };
+      recognition.onerror = () => { isListening = false; setState('idle'); };
+      recognition.onend = () => { isListening = false; };
+    }
+
+    function toggleConversation() {
+      if (!recognition) {
+        alert('Użyj Chrome lub Edge, aby działał mikrofon.');
+        return;
+      }
+      if (isListening) {
+        recognition.stop();
+        setState('idle');
+      } else {
+        recognition.start();
+      }
+    }
+
+    function simulateAiReply(userText) {
+      setState('talking');
+      const reply = `Awesome! You said ${userText}. Where is the diamond?`;
+      dialogBox.textContent = reply;
+      const u = new SpeechSynthesisUtterance(reply);
+      u.lang = 'en-US';
+      u.rate = 0.9;
+      u.onend = () => setState('idle');
+      window.speechSynthesis.speak(u);
+    }
+  </script>
+</body>
+</html>
