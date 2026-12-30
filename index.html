@@ -4,9 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Minecraft Steve — English Buddy</title>
+  <link rel="icon" href="data:,">
   <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
   <style>
-  * { box-sizing: border-box; user-select: none; }
+    * { box-sizing: border-box; user-select: none; }
     body {
       margin: 0;
       padding: 20px;
@@ -89,6 +90,21 @@
     }
     .mc-btn.listening { background: #cc3333; }
     .mc-btn.talking { background: #3377cc; }
+    .text-fallback {
+      margin-top: 10px;
+      display: flex;
+      gap: 6px;
+    }
+    .text-input {
+      flex: 1;
+      padding: 8px;
+      font-family: monospace;
+      font-size: 13px;
+      background: #000;
+      color: #fff;
+      border: 3px solid #000;
+      user-select: text;
+    }
     .test-controls {
       margin-top: 12px;
       display: flex;
@@ -117,6 +133,10 @@
     </div>
     <div class="dialog-box" id="dialogBox">Click MÓW and say "Hello Steve!"</div>
     <button id="talkBtn" class="mc-btn" onclick="toggleConversation()">🎙️ MÓW</button>
+    <div class="text-fallback">
+      <input id="textInput" class="text-input" type="text" placeholder="Type in English for Teo..." onkeydown="if(event.key==='Enter') sendTypedText()">
+      <button class="small-btn" onclick="sendTypedText()">WYŚLIJ</button>
+    </div>
     <div class="test-controls">
       <button class="small-btn" onclick="setState('idle')">IDLE</button>
       <button class="small-btn" onclick="setState('listening')">SŁUCHA</button>
@@ -125,12 +145,12 @@
   </div>
 
   <script>
-    // >>> WKLEJ TUTAJ SWÓJ ADRES Z CLOUDFLARE WORKERS <<<
     const WORKER_URL = 'https://steveteo.mackowski-rafal30.workers.dev';
 
     const statusBadge = document.getElementById('statusBadge');
     const dialogBox = document.getElementById('dialogBox');
     const talkBtn = document.getElementById('talkBtn');
+    const textInput = document.getElementById('textInput');
     const media = {
       idle: document.getElementById('img-idle'),
       listening: document.getElementById('img-listening'),
@@ -140,6 +160,7 @@
     let chatHistory = [];
 
     function setState(state) {
+      if (!media[state]) return;
       Object.values(media).forEach(el => el.classList.remove('active'));
       media[state].classList.add('active');
       talkBtn.classList.remove('listening', 'talking');
@@ -166,6 +187,7 @@
       recognition = new SpeechRecognition();
       recognition.lang = 'en-US';
       recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
 
       recognition.onstart = () => {
         window.speechSynthesis.cancel();
@@ -179,13 +201,25 @@
         askSteveAi(text);
       };
 
-      recognition.onerror = () => {
+      recognition.onerror = (e) => {
+        console.error('Speech error:', e.error, e.message || '');
         isListening = false;
         setState('idle');
+
+        const messages = {
+          'not-allowed': 'Brak zgody na mikrofon. Kliknij ikonę obok adresu i daj Zezwól.',
+          'audio-capture': 'Nie wykryto mikrofonu. Sprawdź ustawienia dźwięku w Windowsie.',
+          'no-speech': 'Nie usłyszałem głosu. Mów głośniej lub wpisz tekst niżej.',
+          'network': 'Błąd sieci rozpoznawania mowy. Sprawdź VPN/zaporę lub wpisz tekst.'
+        };
+        dialogBox.textContent = messages[e.error] || `Błąd mikrofonu: ${e.error}`;
       };
 
       recognition.onend = () => {
         isListening = false;
+        if (statusBadge.textContent === 'SŁUCHAM CIĘ!') {
+          setState('idle');
+        }
       };
     }
 
@@ -198,8 +232,21 @@
         recognition.stop();
         setState('idle');
       } else {
-        recognition.start();
+        try {
+          recognition.start();
+        } catch (err) {
+          console.error('recognition.start error:', err);
+          setState('idle');
+        }
       }
+    }
+
+    function sendTypedText() {
+      const text = textInput.value.trim();
+      if (!text) return;
+      textInput.value = '';
+      dialogBox.textContent = `Teo: "${text}"`;
+      askSteveAi(text);
     }
 
     async function askSteveAi(userText) {
